@@ -1,0 +1,1 @@
+declare module 'parse-torrent' {type ParsedTorrent={name:string;files:{path:string;name:string;length:number}[];announce:string[];urlList:string[];infoHash:string};export default function parseTorrent(value:Buffer|string):Promise<ParsedTorrent>;}

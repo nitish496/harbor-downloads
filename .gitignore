@@ -1,0 +1,39 @@
+node_modules/
+.next/
+data/
+.env*
+!.env.example
+playwright-report/
+test-results/
+android/build/
+android/.tooling/
+
+# macOS and build cache
+.DS_Store
+*.tsbuildinfo
+
+# Local screenshots and backups
+screenshots/
+snapshots/
+replica/clone-screens/
+android/verification/*.png
+android/verification/*.jpg
+*.backup
+
+# Built Android installers
+android/dist/
+deploy/web/public/android/
+*.apk
+
+# Vercel account/project linkage
+.vercel/
+
+# Local diagnostic reports
+replica/latest-torrent-diagnostics.json
+replica/peer-comparison.json
+replica/speed-check.json
+android/verification/android17-fuse-failure.txt
+android/verification/*-results.json
+
+# Generated large test fixture
+android/verification/webseed/phone-stress.bin
