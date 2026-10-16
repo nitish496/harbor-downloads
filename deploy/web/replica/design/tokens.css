@@ -1,0 +1,8 @@
+:root {
+ --bg:#f8f7f4;--surface:#fff;--text:#1e222b;--muted:#606471;--accent:#5e52d6;--accent-soft:#f0edff;--accent-light:#e0dcfa;--on-accent:#fff;--danger:#b42336;--danger-soft:#fff0f1;--success:#26734d;--success-soft:#eef8f2;--border:#e7e7e2;--input-border:#858591;--sidebar:#1e222b;--on-sidebar:#fff;--sidebar-muted:#b1b1bd;--sidebar-active:#373641;--sidebar-border:#3b3b46;--transparent:transparent;
+ --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+ --text-xs:.7rem;--text-sm:.8rem;--text-base:.9rem;--text-lg:1rem;--text-xl:1.2rem;--text-2xl:1.45rem;--text-3xl:2rem;--text-display:3.4rem;
+ --s0:0;--s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.25rem;--s6:1.5rem;--s7:1.75rem;--s8:2rem;--s10:2.5rem;--s12:3rem;--s16:4rem;--s20:5rem;--s24:6rem;--hair:1px;--ring:3px;
+ --r-sm:.5rem;--r-md:.75rem;--r-lg:1rem;--r-xl:1.25rem;--r-full:999px;--sidebar-width:15.5rem;--topbar-height:4.7rem;--control-height:2.75rem;--input-height:3.6rem;--content-width:78rem;--modal-width:30rem;--media-width:60rem;--card-empty-height:20rem;--login-width:27rem;--letter-tight:-.035em;--letter-wide:.12em;--line:1.55;
+ --shadow:0 8px 32px rgba(36,36,49,.04);--shadow-pop:0 24px 80px rgba(20,20,30,.18);--backdrop:rgba(22,22,30,.6);--motion:150ms;
+}
