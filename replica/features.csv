@@ -1,0 +1,21 @@
+feature,area,priority,original,clone,notes
+Source input,Transfers,must,yes,yes,URL magnet torrent upload
+Background downloads,Transfers,must,yes,yes,Mac awake browser can close; real direct and webseed tests; public peer swarm not tested
+Live progress,Transfers,must,yes,yes,Real engine data
+Pause and resume,Transfers,must,yes,yes,Native engine and direct worker
+Restart recovery,Transfers,must,yes,yes,SQLite and aria2 session
+File download,Files,must,yes,yes,Streaming response no full-file buffering
+File browser,Files,must,yes,yes,Completed files only
+Folders and rename,Files,should,yes,yes,Logical collections plus completed-file rename
+File selection,Transfers,should,yes,yes,Torrent files; real aria2 two-file selection verified with generated metadata
+Media player,Playback,should,yes,yes,Browser-compatible completed files; WAV playback and seek tested; every codec not tested
+Responsive phone interface,Access,must,yes,yes,Same trusted WiFi; 390px viewport tested; physical phone not tested
+Owner authentication,Access,must,yes,yes,Local access key cookie sessions
+No application size caps,Limits,must,no,yes,Available disk still limits size; implementation inspected; multi-GB transfer not tested
+No speed throttling,Limits,must,no,yes,Physical network and peers limit actual speed
+All-format transcoding,Playback,could,yes,skip,Deferred CPU-intensive conversion
+Cloud drive integration,Integrations,could,yes,skip,Deferred OAuth
+Browser extension,Integrations,could,yes,skip,Deferred
+Instant cloud cache,Transfers,could,yes,skip,No shared cloud infrastructure
+Phone metadata-first library,Android,must,user-requested,yes,Save metadata without payload; explicit Download starts native phone engine
+Phone native downloads,Android,must,user-requested,partial,ARM64 emulator verification; physical phone and public peer network pending
