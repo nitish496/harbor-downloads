@@ -1,0 +1,12 @@
+<resources>
+  <style name="HarborTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:colorAccent">#4536bd</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:statusBarColor">#faf9f6</item>
+    <item name="android:navigationBarColor">#faf9f6</item>
+    <item name="android:windowActionModeOverlay">true</item>
+    <item name="android:windowBackground">#faf9f6</item>
+  </style>
+</resources>

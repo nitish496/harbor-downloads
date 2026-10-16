@@ -1,0 +1,6 @@
+Harbor uses libtorrent4j 2.1.0-39 and its ARM64 / ARMv7 Android native libraries.
+Upstream: https://github.com/aldenml/libtorrent4j
+MIT notices (Alden Torres and FrostWire) are included in libtorrent4j-MIT.txt.
+libtorrent native notices are included in libtorrent-BSD.txt.
+Boost and OpenSSL license notices are included in this folder.
+Harbor uses its own code and branding. No Seedr code or assets are included.
