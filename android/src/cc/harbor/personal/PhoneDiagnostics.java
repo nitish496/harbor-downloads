@@ -13,6 +13,7 @@ import java.util.List;
 /** Local report intentionally excludes magnets, tracker URLs, file names and credentials. */
 public final class PhoneDiagnostics {
     private PhoneDiagnostics() {}
+    public static final String VERSION = "1.0";
     public static void stage(Context c, String stage) {
         c.getSharedPreferences("phone-diagnostics", 0).edit().putString("stage", stage).commit();
     }
@@ -29,7 +30,7 @@ public final class PhoneDiagnostics {
         } catch (Throwable ignored) {}
     }
     public static String report(Context c) {
-        StringBuilder out = new StringBuilder("Harbor 0.5 phone diagnostics\n");
+        StringBuilder out = new StringBuilder("Harbor " + VERSION + " phone diagnostics\n");
         out.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL);
         out.append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" / API ").append(Build.VERSION.SDK_INT);
         out.append("\nABI: ").append(java.util.Arrays.toString(Build.SUPPORTED_ABIS));
@@ -49,7 +50,7 @@ public final class PhoneDiagnostics {
                 }
             } catch (Exception ignored) {}
         }
-        out.append("\nApp download/upload rate limits: 0 (unlimited)");
+        out.append("\nApp download/upload rate limits: 0 (unlimited); extra trackers: ").append(PhoneTorrentService.TRACKERS.length);
         JSONArray records = PhoneStore.list(c);
         for (int i = 0; i < Math.min(records.length(), 12); i++) {
             JSONObject r = records.optJSONObject(i);
@@ -59,6 +60,7 @@ public final class PhoneDiagnostics {
             out.append("; payload B/s=").append(r.optLong("speed"));
             out.append("; connected peers=").append(r.optInt("peers")).append(" seeders=").append(r.optInt("seeders"));
             out.append("; tracker failures=").append(r.optInt("tracker_errors"));
+            out.append("; files=").append(r.optInt("file_count")).append(" private=").append(r.optBoolean("private"));
             out.append("; native state=").append(r.optString("engine_state", "not running"));
         }
         return out.toString();

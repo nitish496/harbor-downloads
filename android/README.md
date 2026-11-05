@@ -1,19 +1,22 @@
-# Harbor for Android 0.3
+# Harbor for Android 1.0
 
-A personally signed Android 9+ torrent library and downloader for ARM64 and ARMv7 phones. The default screen runs on the phone independently of the Mac. The optional **Mac workspace** button opens the existing Mac-hosted client.
+A personally signed Android 9+ torrent client for ARM64 and ARMv7 phones. It runs entirely on the phone; the optional **Mac workspace** (Settings) opens the Harbor running on your Mac.
 
 ## Install and use
-1. Download `dist/Harbor.apk` or open `http://YOUR_MAC_IP:4310/android/Harbor.apk` while both devices share trusted WiFi. Install it as an update to Harbor.
-2. Paste a magnet and tap **Save magnet**, or choose **Import .torrent**. Only torrent metadata/file details are fetched or saved. Metadata retrieval needs a reachable peer; unavailable magnets stay saved for retry.
-3. Review **View file list**. **Saved — not downloading** means the payload has not started.
-4. Tap **Download to this phone** to start the native torrent engine. Watch actual file-data speed, percentage, peers and seeders; Pause stops payload transfer.
-5. After completion, choose **Open / save files**, select a file, then open it or **Save a copy to Downloads…** using Android's folder picker.
+1. Download `dist/Harbor.apk`, or open `http://YOUR_MAC_IP:4310/android/Harbor.apk` on the same trusted Wi-Fi, and install it over the previous Harbor (your library is kept).
+2. Tap **+**. Paste a magnet link (a magnet already on the clipboard is filled in for you), or tap **Open .torrent**. Turn on **Choose files before downloading** to pick files first; otherwise the download starts as soon as the torrent’s details arrive.
+3. Each card shows live progress, speed, ETA, peers and seeds. The round button pauses, resumes, retries or opens. **⋯** on a card: Files & selection, Copy magnet link, Delete. **⋯** in the header: Pause all / Resume all.
+4. Finished downloads appear in **Library**. Tap a file to open it in another app, or **Save a copy…** to put it in Downloads or any folder.
 
-The phone uses its own network and storage. The Mac is only needed to obtain this APK or use the optional Mac workspace. New completed files initially live in Harbor's private internal download folder on the phone; uninstalling Harbor removes them, so export copies you want to keep. The saved torrent list also lives on the phone. This is metadata-first downloading rather than a shared cloud cache.
+There is no size cap and no speed cap. Phone storage, reachable peers and your network decide how big and how fast. Files live in Harbor’s private storage until you save a copy; uninstalling removes them.
 
-No application payload-size or download-rate cap is set. Available phone storage, reachable seeds, network conditions and Android background-service policies limit actual transfers. A foreground notification and temporary wake lock keep active work visible. Android 15 can time-limit background data-sync work; reopen Harbor and resume when prompted. If Android kills the process, records recover as paused and file pieces are checked on explicit resume. Older unfinished transfers using external app storage restart in internal storage when resumed after this update; their old files are retained. Already-completed files keep their original location.
+## What 1.0 changed
+- **Faster discovery:** 21 extra public trackers are added to magnets and public torrents (never to private torrents), DHT bootstraps from four routers, and local peer discovery, UPnP and NAT-PMP are on. The engine allows 200 peer connections with a faster connection ramp-up. Fetching a magnet’s details now waits up to 5 minutes (it used to give up after 90 s) and shows how many peers are answering.
+- **Stability:** cards are created once and updated in place (0.5 rebuilt the whole screen every 1.5 s). Torrent parsing, disk reads and file copying never run on the UI thread. File lists are virtualized, so torrents with thousands of files open instantly. Progress is written asynchronously and only when it changes. The notification permission is asked once.
+- **Features:** delete (with an option to keep finished files in Library), Pause all / Resume all, per-file selection before or during a download, ETA, copy magnet link, dark graphite + signal-orange interface with the new Harbor mark.
+- Records saved by 0.5 are migrated automatically in the background on first launch.
 
-`.torrent` metadata import is limited to 4 MB; magnet metadata uses the engine's bounded metadata buffer. These limits do not cap downloaded file size. Unsafe paths and torrent symbolic links are rejected. Completed files use a read-only content provider. OS backup is disabled; no access keys or source links are bundled in the APK.
+`.torrent` imports are limited to 4 MB. That limit applies to the small metadata file only, not to downloads. Unsafe paths and symbolic-link torrents are rejected. Completed files are shared through a read-only content provider. OS backup is disabled; no access keys or source links are bundled in the APK.
 
 ## Rebuild
 Installed Android SDK build-tools 35.0.0, platform android-35, JDK 17+ and the pinned jars in `libs/` are required:
@@ -24,11 +27,8 @@ python3 android/build.py --sdk /path/to/android-sdk --jdk /path/to/jdk/home
 
 The personal signing key/password files stay in ignored `.tooling/`, with private permissions. Keep them for compatible updates. Distribution files are `dist/Harbor.apk` and its SHA-256 checksum. libtorrent4j 2.1.0-39/native ARM libraries are from Maven Central; official third-party license notices are packaged under APK `assets/licenses/`.
 
-Use **Diagnostics → Copy report** after an unexpected exit and paste the report into the support chat. It includes the device/Android version, memory page size, last native stage, Java error frames, system process-exit reasons, connected peers and tracker failure counts. It excludes torrent links, tracker URLs, filenames and access keys; nothing is uploaded automatically.
+Use **Settings → Diagnostics → Copy report** after an unexpected exit and paste the report into the support chat. It includes the device/Android version, memory page size, last native stage, Java error frames, system process-exit reasons, connected peers and tracker failure counts. It excludes torrent links, tracker URLs, filenames and access keys; nothing is uploaded automatically.
 
 Engine commands and polling share a serialized worker. Metadata exchange uses upload-only/stop-when-ready flags and an asynchronous alert flow, so it does not block another transfer’s progress updates. Native session destruction waits for worker termination. Foreground-service rejection becomes a local diagnostic rather than an uncaught startup exception. Repeated Download taps and simultaneous duplicate-torrent downloads are guarded.
 
 See `verification.md` for the exact emulator checks and physical-device limits.
-
-### Version 0.5
-Native Overview, Transfers, My files and Settings now match the Harbor website style. Metrics come from this phone, and the shared website link is https://harbor-space.vercel.app. This is a UI update, not completed cloud synchronization. Install over the existing app to preserve its private files. Signed installer is distributed from the website at /android/Harbor.apk.

@@ -39,7 +39,7 @@ import java.util.regex.Pattern;
 
 public final class MainActivity extends Activity {
     private static final int PICK_TORRENT=10, STORAGE_PERMISSION=11;
-    private static final int INK=0xff20212a, CREAM=0xfff7f7f2, VIOLET=0xff5b3bc4;
+    private static final int BG=PhoneUi.BG, BAR=PhoneUi.SURFACE, TEXT=PhoneUi.TEXT, MUTED=PhoneUi.TEXT_2, ACCENT=PhoneUi.ACCENT;
     private LinearLayout root, toolbar;
     private WebView web;
     private ProgressBar loading;
@@ -64,7 +64,7 @@ public final class MainActivity extends Activity {
         LinearLayout view=new LinearLayout(this);view.setOrientation(LinearLayout.VERTICAL);view.setPadding(dp(padding),dp(padding),dp(padding),dp(padding));return view;
     }
     private void mount(View content) {
-        root=frame(0);root.setBackgroundColor(CREAM);root.addView(content,new LinearLayout.LayoutParams(-1,-1));setContentView(root);
+        root=frame(0);root.setBackgroundColor(BG);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(0);root.addView(content,new LinearLayout.LayoutParams(-1,-1));setContentView(root);
         // Target 35 uses edge-to-edge: respect system bars, cutouts and the keyboard.
         root.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30) {
@@ -82,12 +82,12 @@ public final class MainActivity extends Activity {
         releaseWeb();
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
         LinearLayout content=frame(28);content.setGravity(Gravity.CENTER_VERTICAL);scroll.addView(content);
-        TextView mark=text("H  harbor",32,INK);mark.setTypeface(null,1);content.addView(mark);
-        TextView heading=text("Your Mac. In your pocket.",26,INK);heading.setPadding(0,dp(36),0,dp(16));content.addView(heading);
-        TextView description=text("Keep your phone and Mac on the same trusted WiFi. Start Harbor on your Mac, then paste its address below.",16,0xff656570);content.addView(description);
-        TextView label=text("MAC ADDRESS",12,VIOLET);label.setPadding(0,dp(28),0,dp(8));content.addView(label);
-        EditText address=new EditText(this);address.setSingleLine(true);address.setTextSize(16);address.setHint("http://192.168.1.10:4310");address.setText(origin);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setContentDescription("Mac address");content.addView(address,new LinearLayout.LayoutParams(-1,dp(60)));
-        Button connect=new Button(this);connect.setText("Connect to Harbor");connect.setTextColor(Color.WHITE);connect.setBackgroundTintList(android.content.res.ColorStateList.valueOf(VIOLET));LinearLayout.LayoutParams button=new LinearLayout.LayoutParams(-1,dp(56));button.topMargin=dp(20);content.addView(connect,button);
+        TextView mark=text("Harbor",30,TEXT);mark.setTypeface(PhoneUi.SANS_BOLD);content.addView(mark);
+        TextView heading=text("Connect to your Mac",20,TEXT);heading.setTypeface(PhoneUi.SANS_MEDIUM);heading.setPadding(0,dp(28),0,dp(10));content.addView(heading);
+        TextView description=text("Same Wi-Fi as your Mac, with Harbor running there. Paste the address from Harbor → Settings.",15,MUTED);content.addView(description);
+        TextView label=text("MAC ADDRESS",11,PhoneUi.TEXT_3);label.setLetterSpacing(0.08f);label.setPadding(0,dp(28),0,dp(8));content.addView(label);
+        EditText address=new EditText(this);address.setSingleLine(true);address.setTextSize(16);address.setHint("http://192.168.1.10:4310");address.setText(origin);address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setContentDescription("Mac address");address.setTextColor(TEXT);address.setHintTextColor(PhoneUi.TEXT_3);address.setTypeface(PhoneUi.MONO);address.setPadding(dp(14),0,dp(14),0);address.setBackground(PhoneUi.outlined(this,PhoneUi.SURFACE_2,PhoneUi.LINE,12));content.addView(address,new LinearLayout.LayoutParams(-1,dp(60)));
+        Button connect=new Button(this);connect.setText("Connect");connect.setAllCaps(false);connect.setTextColor(PhoneUi.ACCENT_INK);connect.setTypeface(PhoneUi.SANS_MEDIUM);connect.setBackground(PhoneUi.touch(this,ACCENT,12));LinearLayout.LayoutParams button=new LinearLayout.LayoutParams(-1,dp(56));button.topMargin=dp(20);content.addView(connect,button);
         connect.setOnClickListener(v->{
             try { String next=HostAddress.normalize(address.getText().toString());
                 ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
@@ -95,19 +95,19 @@ public final class MainActivity extends Activity {
                 origin=next;preferences.edit().putString("origin",origin).apply();openWorkspace();
             } catch(IllegalArgumentException e){address.setError("Paste your Mac’s local IPv4 address, for example http://192.168.1.10:4310");}
         });
-        TextView help=text("Find the address in Harbor → Settings on your Mac. After connecting, sign in with your Mac’s access key. The Mac must stay awake.",14,0xff656570);help.setPadding(0,dp(24),0,0);content.addView(help);
+        TextView help=text("Then sign in with the access key from data/access-key.txt on your Mac. Keep the Mac awake while you use it.",13,PhoneUi.TEXT_3);help.setPadding(0,dp(24),0,0);content.addView(help);
         mount(scroll);
     }
     private boolean trusted(String url) { return HostAddress.sameOrigin(origin,url); }
     private void openWorkspace() {
         releaseWeb();
         LinearLayout workspace=frame(0);
-        toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setBackgroundColor(INK);toolbar.setPadding(dp(12),0,dp(8),0);
-        TextView brand=text("H  harbor",20,Color.WHITE);brand.setTypeface(null,1);toolbar.addView(brand,new LinearLayout.LayoutParams(0,dp(56),1));brand.setGravity(Gravity.CENTER_VERTICAL);
-        Button refresh=new Button(this);refresh.setText("Reload");refresh.setTextColor(Color.WHITE);refresh.setBackgroundColor(Color.TRANSPARENT);refresh.setContentDescription("Reload Harbor");refresh.setOnClickListener(v->{if(web!=null)web.reload();});toolbar.addView(refresh);
-        Button settings=new Button(this);settings.setText("Mac");settings.setTextColor(Color.WHITE);settings.setBackgroundColor(Color.TRANSPARENT);settings.setContentDescription("Change Mac address");settings.setOnClickListener(v->showConnectionScreen());toolbar.addView(settings);workspace.addView(toolbar);
-        loading=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);loading.setMax(100);workspace.addView(loading,new LinearLayout.LayoutParams(-1,dp(3)));
-        web=new WebView(this);workspace.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setBackgroundColor(BAR);toolbar.setPadding(dp(12),0,dp(8),0);
+        TextView brand=text("Mac workspace",17,TEXT);brand.setTypeface(PhoneUi.SANS_MEDIUM);toolbar.addView(brand,new LinearLayout.LayoutParams(0,dp(56),1));brand.setGravity(Gravity.CENTER_VERTICAL);
+        Button refresh=new Button(this);refresh.setText("Reload");refresh.setTextColor(MUTED);refresh.setAllCaps(false);refresh.setBackgroundColor(Color.TRANSPARENT);refresh.setContentDescription("Reload Harbor");refresh.setOnClickListener(v->{if(web!=null)web.reload();});toolbar.addView(refresh);
+        Button settings=new Button(this);settings.setText("Address");settings.setTextColor(MUTED);settings.setAllCaps(false);settings.setBackgroundColor(Color.TRANSPARENT);settings.setContentDescription("Change Mac address");settings.setOnClickListener(v->showConnectionScreen());toolbar.addView(settings);workspace.addView(toolbar);
+        loading=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);loading.setMax(100);loading.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));loading.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(BAR));workspace.addView(loading,new LinearLayout.LayoutParams(-1,dp(3)));
+        web=new WebView(this);web.setBackgroundColor(BG);workspace.addView(web,new LinearLayout.LayoutParams(-1,0,1));
         web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(true);web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);web.getSettings().setMediaPlaybackRequiresUserGesture(true);
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);WebView.setWebContentsDebuggingEnabled(false);
         web.setWebViewClient(new WebViewClient(){

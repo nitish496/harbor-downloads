@@ -1,12 +1,17 @@
 <resources>
-  <style name="HarborTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-    <item name="android:fontFamily">sans</item>
-    <item name="android:colorAccent">#4536bd</item>
-    <item name="android:windowLightStatusBar">true</item>
-    <item name="android:windowLightNavigationBar">true</item>
-    <item name="android:statusBarColor">#faf9f6</item>
-    <item name="android:navigationBarColor">#faf9f6</item>
+  <style name="HarborTheme" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:fontFamily">sans-serif</item>
+    <item name="android:colorAccent">#FF6A2B</item>
+    <item name="android:colorPrimary">#15171B</item>
+    <item name="android:colorPrimaryDark">#0A0B0D</item>
+    <item name="android:colorControlActivated">#FF6A2B</item>
+    <item name="android:textColorPrimary">#ECEDEE</item>
+    <item name="android:textColorSecondary">#A1A4AB</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:statusBarColor">#0A0B0D</item>
+    <item name="android:navigationBarColor">#15171B</item>
     <item name="android:windowActionModeOverlay">true</item>
-    <item name="android:windowBackground">#faf9f6</item>
+    <item name="android:windowBackground">#0A0B0D</item>
   </style>
 </resources>

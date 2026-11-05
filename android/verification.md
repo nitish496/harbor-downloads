@@ -24,3 +24,10 @@ Current APK SHA-256: `064f664366c7a84e6b9d631a977a1f551feed18c9f62efa2fd797a33a0
 The phone UI now follows the web design: warm surfaces, violet primary controls, native four-tab navigation, 2x2 live metrics, transfer filters, completed-file library, storage/settings/diagnostics. Native download service and PhoneStore paths unchanged. In-place install on existing Android 17 ARM64 emulator retained four generated records and completed payloads. All tabs, filter switching, diagnostics and Android save picker passed. Screenshots: verification/ui-05-{overview,transfers,files,settings}.png. Physical handset UI and public swarm performance remain unverified. Shared cloud sync remains explicitly unfinished.
 APK SHA256 cacc108c4ef94d3814d20db34f0d9e62a443d7004299d34d6ad2de15e9dcaf53. Signing certificate SHA256 8794967eb48a8ac57fe4384c1bc43e1b6617c87db1514c375087edf95c53d961. Package versionCode 5/versionName 0.5, same app identity and signing key.
 Generated fixture download through redesigned Transfers → Saved → Download completed; visible Overview completed count increased from3 to4. Test initially tried an off-screen Ready filter and was corrected to verify via visible count instead. No emulator root permission needed. Public Vercel installer downloaded once and SHA256 exactly matched the signed local APK. Physical-phone verification remains pending.
+
+
+## 1.0 — compile verification (no device or emulator available)
+- All `android/src` Java compiled against the Android 15 framework (`org.robolectric:android-all:15-robolectric-12650502`) plus `libs/libtorrent4j.jar`, with both `--release 17` and `--release 8` (the target `build.py` uses): 0 errors.
+- `HostAddressTest` passes.
+- Resource XML (manifest, theme, logo vector) parses.
+- **Not verified:** dexing/APK packaging (no Android SDK build-tools; Google Maven returned 403 for d8), behaviour on a real device or emulator, real-swarm speeds, and the 0.5 → 1.0 record migration on a device with existing downloads. Rebuild with `python3 android/build.py`, install over 0.5, and check one existing and one new torrent before relying on it.
