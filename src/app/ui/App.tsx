@@ -115,7 +115,7 @@ export default function App() {
   // ── Keyboard, paste and drag-and-drop ──────────────────────────────────────
   useEffect(() => {
     if (auth !== 'in') return;
-    const typing = (e: Event) => { const el = e.target as HTMLElement; return el.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]'); };
+    const typing = (e: Event) => { const el = e.target; return (el instanceof Element && el.closest('input, textarea, select, [contenteditable]')) || document.querySelector('dialog[open]'); };
     const key = (e: KeyboardEvent) => {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'n' || e.key === 'a') { e.preventDefault(); setAdding({}); }
@@ -290,7 +290,7 @@ export default function App() {
               ) : (
                 <div className="empty">
                   <Logo size={44} />
-                  <h3>{all.length ? 'Nothing here' : 'Add your first download'}</h3>
+                  <h2>{all.length ? 'Nothing here' : 'Add your first download'}</h2>
                   <p>{all.length ? 'No downloads match this filter or search.' : 'Paste a magnet or link anywhere on this page, drop in a .torrent file, or press N. No size limits — only your disk.'}</p>
                   {!all.length && <button className="btn btn-primary" onClick={() => setAdding({})}><Plus size={15} />Add download</button>}
                 </div>

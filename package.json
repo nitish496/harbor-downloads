@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "node --import tsx scripts/server.ts",
     "test": "node --import tsx --test src/lib/*.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "verify:engine": "node --import tsx scripts/verify-engine.ts",
+    "verify:zip64": "node --import tsx scripts/verify-zip64.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",

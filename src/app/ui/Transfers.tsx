@@ -26,7 +26,7 @@ export function TransferRow({ t, selected, checked, onOpen, onCheck, act, folder
   const folder = folders.find(f => f.id === t.folder_id)?.name;
   const PrimaryIcon = primary?.action === 'pause' ? Pause : primary?.action === 'retry' ? RotateCcw : Play;
   return (
-    <article className="row" aria-selected={selected} onClick={onOpen} aria-label={t.name}>
+    <article className="row" data-selected={selected} onClick={onOpen} aria-label={t.name}>
       <div className="sel-cell" onClick={e => e.stopPropagation()}>
         <input type="checkbox" className="check sel" checked={checked} onChange={e => onCheck(e.target.checked)} aria-label={`Select ${t.name}`} />
       </div>
@@ -105,7 +105,7 @@ export function DetailDrawer({ t, onClose, act, onMenu, notify }: {
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
         <div className="drawer-head">
           <div className="drawer-top">
             <div style={{ justifyItems: 'start' }}>
@@ -208,7 +208,7 @@ export function DetailDrawer({ t, onClose, act, onMenu, notify }: {
           <button className="ibtn" aria-label="Move to folder" title="Move to folder" onClick={() => onMenu(t, 'move')}><FolderInput size={16} /></button>
           <button className="ibtn danger" aria-label="Delete" title="Delete" onClick={() => onMenu(t, 'delete')}><Trash2 size={16} /></button>
         </div>
-      </aside>
+      </div>
     </>
   );
 }

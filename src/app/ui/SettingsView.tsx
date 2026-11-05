@@ -61,12 +61,12 @@ export function SettingsView({ state, notify, signOut, theme, setTheme }: { stat
             <div className="qr"><img src={`/api/qr?text=${encodeURIComponent(url)}`} alt={`QR code for ${url}`} /></div>
             <div style={{ display: 'grid', gap: 8, width: '100%' }}>
               {state.phoneUrls.map(u => (
-                <div className="addr" key={u} aria-pressed={u === url}>
+                <div className="addr" key={u} data-active={u === url}>
                   <code onClick={() => setUrl(u)} style={{ cursor: 'pointer' }}>{u}</code>
                   <button className="ibtn" aria-label={`Copy ${u}`} onClick={() => navigator.clipboard?.writeText(u).then(() => notify('Address copied'), () => notify('Copy failed', true))}><Copy size={15} /></button>
                 </div>
               ))}
-              <p className="faint" style={{ margin: 0, fontSize: 12 }}>Tip: on iPhone, Share → Add to Home Screen makes Harbor open like an app. Android users can also <a href="/android/Harbor.apk" style={{ color: 'var(--accent-text)' }}><Smartphone size={12} style={{ verticalAlign: -2 }} /> install the native app</a>.</p>
+              <p className="faint" style={{ margin: 0, fontSize: 12 }}>Tip: on iPhone, Share → Add to Home Screen makes Harbor open like an app. Android users can also <a href="/android/Harbor.apk" style={{ color: 'var(--accent-text)', textDecoration: 'underline', textUnderlineOffset: 2 }}><Smartphone size={12} style={{ verticalAlign: -2 }} /> install the native app</a>.</p>
             </div>
           </div>
         ) : <div className="set-row"><p>No Wi-Fi network found on this Mac.</p></div>}

@@ -1,8 +1,33 @@
 # Harbor
-A personal browser download manager hosted on your Mac. Original code and interface, inspired by common cloud-download workflows. No subscription, file-size quota, or configured speed throttling. Files still need to fit on disk; speed depends on your network and sources.
 
-## Run on this Mac
-Requires Node 22.13+ with `node:sqlite` (tested with Node 26) and aria2.
+Your own torrent and download server, running on your Mac and used from any browser or phone. It's a self-hosted alternative to cloud downloaders like Seedr. Harbor has **no 2 GB cap, no file-size limit and no subscription**. Files only have to fit on your disk.
+
+## Features
+
+**Downloading**
+- Magnets, `.torrent` files and direct HTTP/HTTPS links. Paste several at once, one per line.
+- Multi-connection direct downloads. Large files are split into parts fetched in parallel, and idle connections take over the slowest part. Downloads resume after a restart when the server proves the file is unchanged (ETag/Last-Modified).
+- Faster torrent discovery: the DHT is bootstrapped even on first run, and local peer discovery and peer exchange are on. A maintained public tracker list is added to public torrents and refreshed daily. Private torrents never get extra trackers.
+- **Choose files before downloading**: Harbor fetches the file list first and waits for your pick. You can also change the selection while a download runs.
+- Pause, resume and retry per download, plus **Pause all / Resume all** and multi-select bulk pause, resume and delete.
+- Queue control: "Download next" jumps an item to the front. You can set how many torrents and direct downloads run at once and how many connections each direct download uses.
+- Optional download and upload speed limits (unlimited by default). They apply instantly.
+- Live updates over a server-sent event stream (falls back to polling), with a throughput sparkline and live speed in the tab title.
+- Details per download: per-file progress, connected peers with client names, a copyable magnet link and the info hash.
+
+**Library**
+- Play finished downloads in the browser, in original quality with seeking. Sidecar `.srt`/`.vtt` subtitles load automatically.
+- **Download as ZIP**: a whole torrent folder streams as one archive. It uses ZIP64, so archives and files over 4 GB work, and sends an exact size so the browser shows real progress.
+- Folders, renaming, deleting single files, search and file-type filters.
+
+**Anywhere**
+- Phone access over Wi-Fi: scan the QR code in Settings or open `http://<your-mac>.local:4310`.
+- Installs as an app: on iPhone use Share → Add to Home Screen, and Android uses the PWA manifest. There's also a native Android app (below).
+- Dark and light themes that follow the system or can be set manually.
+
+## Run on your Mac
+
+Requires Node 22.13+ (Node 26 recommended) and aria2.
 
 ```sh
 brew install aria2
@@ -11,39 +36,50 @@ npm run build
 npm start
 ```
 
-Open http://localhost:4310. Your access key is generated in `data/access-key.txt` with private permissions. Open that file on your Mac and paste its contents into the login form. To keep the Mac awake while Harbor runs, use `caffeinate -i npm start` instead. Stop with Control-C to save torrent state and pause direct transfers safely. Restarting restores transfer records and unfinished tasks.
+Open http://localhost:4310 and sign in with the key in `data/access-key.txt`. The key file is created on first start with private permissions. Run `caffeinate -i npm start` to keep the Mac awake, or double-click `Start Harbor.command`. Press Control-C to stop: torrent state is saved and direct downloads pause safely. Everything resumes on the next start.
 
-For development: `npm run dev`.
+Development: `npm run dev`. `.env.example` lists the overrides. `HARBOR_DATA_DIR=/path/to/disk npm start` chooses where data and downloads live; set it before the first run.
 
-## On your phone
-For the independent Android torrent library, see **Android APK** below. For the Mac-hosted browser workspace, use the same trusted WiFi as the Mac. Open Settings in Harbor and copy the local network URL into your phone's browser. Sign in with the same key. The Mac must be awake and Harbor running. Downloads continue when the browser tab is closed. A file saved on your phone remains usable after the Mac turns off.
+## Keyboard shortcuts
 
-This local deployment uses HTTP. Use trusted WiFi only. It does not provide cloud privacy: sources/peers see the Mac's network IP. Do not forward the port publicly. Access away from home needs a separately configured secure tunnel or HTTPS setup.
-
-## Features
-- Direct HTTP/HTTPS downloads, magnet links and `.torrent` metadata upload.
-- Real progress, pause/resume/retry, cancellation through removal.
-- SQLite history, aria2 session recovery, direct HTTP Range resume when a validator exists.
-- Completed-file browser, logical folders, filenames, downloads streamed without whole-file buffering.
-- Original-quality browser media and byte-range seeking; incompatible formats download normally.
-- Private cookie session, same-origin mutations, login attempt limits, file containment, and public-only direct URL fetches with pinned DNS and redirect validation.
-
-## Limits and scope
-- No guaranteed speed or infinite storage. Disk protection stops/pauses jobs near exhaustion.
-- Four concurrent direct downloads; aria2's torrent concurrency queue uses five slots. Slots manage resources, not bandwidth quotas.
-- Torrent metadata upload is bounded at 4MB to protect server memory. This is NOT a downloaded-payload cap.
-- Finished downloads only for playback; no incomplete-torrent instant streaming or shared cache.
-- No transcoding, extensions, cloud-drive integrations, public multi-user service, arbitrary local-file uploads, or managed cloud hosting.
-- Torrent trackers and peers connect through aria2; untrusted torrent metadata can request network connections. Intended for one trusted owner, not a publicly exposed fetch service.
-- Logical folders organize transfers; nested torrent folders retain their original structure. Renaming individual completed files may prevent engine-based torrent reseeding/rechecking. Harbor stops seeding after completion.
-- Renaming a transfer label does not rename its actual files.
-- Data and downloads live in `data/`, excluded from Git. `.env.example` lists overrides. Launch with `HARBOR_DATA_DIR=/your/disk/path npm start` to choose storage before first run.
+| Key | Action |
+| --- | --- |
+| `N` | Add a download |
+| `/` | Search |
+| `1` `2` `3` | Transfers, Library, Settings |
+| Paste anywhere | A copied magnet or link opens the add dialog prefilled |
+| Drop a `.torrent` | Adds it |
 
 ## Checks
-`npm test`, `npx tsc --noEmit`, `npm run build`, `npm run test:e2e` (local server running; test reads this project's generated key). See `replica/` for source evidence, architecture, feature matrix, and verification results.
 
-## Convenient launchers
-Double-click `Start Harbor.command` to start the app and keep the Mac awake while it runs. Double-click `Open Access Key.command` to view your key privately in TextEdit. If macOS asks to confirm opening a local command file, inspect the file first; it only starts this project or opens its generated key.
+```sh
+npm test                 # unit tests: downloader (incl. 5 GB resume past 4 GB), ZIP64, security, display
+npx tsc --noEmit
+npm run build
+npm run verify:engine    # end-to-end against a running server + real aria2 (local web seed, no internet)
+npm run verify:zip64     # writes and validates a 4.3 GB ZIP64 archive (needs ~4.5 GB free, Python 3)
+npm run test:e2e         # Playwright UI suite against a running server
+```
 
-## Android APK
-The personally signed Android 0.3 client is `android/dist/Harbor.apk` (Android 9+, ARM64/ARMv7). From a phone on the same trusted WiFi, open `http://YOUR_MAC_IP:4310/android/Harbor.apk` to install the update. Its default phone library saves magnet/torrent metadata first; actual files download directly onto the phone only after **Download to this phone**. The Mac is not required for this native phone flow after installation. **Mac workspace** retains the original Mac-hosted client. Completed phone files can be opened or exported using **Open / save files**. See `android/README.md` for storage, build and verification details.
+`verify:engine` and `test:e2e` read the access key from `HARBOR_DATA_DIR` (default `data/`), so point them at the same data directory as the running server. The older `scripts/verify-*.ts` checks need internet access to public test files.
+
+## Honest limits
+
+- Speed depends on your connection and on how many peers or how fast a server is serving the file. Harbor removes artificial limits but can't create bandwidth.
+- The Mac must be awake and Harbor running. Downloads continue with the browser closed.
+- Local access is plain HTTP for your trusted Wi-Fi only. Don't forward the port to the internet. Remote access needs a separately configured secure tunnel or HTTPS.
+- Torrent peers and trackers see your Mac's public IP.
+- Harbor stops seeding when a torrent finishes. It uploads while downloading, which keeps peers sending to you.
+- Browsers can't play every codec. If a format won't play, use Download and open it in VLC or IINA.
+- Built for one owner, not as a public multi-user service.
+
+## Android app
+
+`android/` contains a native Android client (Android 9+) with its own on-phone torrent engine and a "Mac workspace" mode that opens this server. When built, the installer is served at `http://<your-mac>:4310/android/Harbor.apk`. See [android/README.md](android/README.md).
+
+## Project layout
+
+- `scripts/server.ts` — HTTP server: API, auth, live events, file and ZIP streaming.
+- `src/lib/engine.ts` — transfer coordinator. `aria2.ts` supervises the torrent engine, and `http-download.ts` is the multi-connection downloader.
+- `src/app/ui/` — the web app. `src/app/globals.css` holds the design system.
+- `replica/` — architecture notes and verification records.

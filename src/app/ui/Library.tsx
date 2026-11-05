@@ -44,7 +44,7 @@ export function Library({ state, openId, setOpenId, search, folder, onMenu, conf
         ))}
       </div>
     ) : (
-      <div className="empty"><Logo size={44} /><h3>{q || folder !== 'all' ? 'Nothing matches' : 'Finished downloads land here'}</h3><p>{q || folder !== 'all' ? 'Try another search or folder.' : 'Stream them in the browser, save them to any device, or grab a whole torrent as one ZIP.'}</p></div>
+      <div className="empty"><Logo size={44} /><h2>{q || folder !== 'all' ? 'Nothing matches' : 'Finished downloads land here'}</h2><p>{q || folder !== 'all' ? 'Try another search or folder.' : 'Stream them in the browser, save them to any device, or grab a whole torrent as one ZIP.'}</p></div>
     );
   }
 
@@ -85,7 +85,7 @@ export function Library({ state, openId, setOpenId, search, folder, onMenu, conf
             </div>
           ))}
         </div>
-      ) : <div className="empty"><h3>No files here</h3><p>{files.length ? 'Try another file type.' : 'The files of this download were removed.'}</p></div>}
+      ) : <div className="empty"><h2>No files here</h2><p>{files.length ? 'Try another file type.' : 'The files of this download were removed.'}</p></div>}
       {play && <Player id={open.id} file={play} subtitles={subtitles} onClose={() => setPlay(null)} notify={notify} />}
     </>
   );
