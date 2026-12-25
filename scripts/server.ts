@@ -40,7 +40,10 @@ async function body(req: IncomingMessage) {
     if (size > 6 * 1024 * 1024) throw new AppError('Torrent file is too large (max 4 MB of metadata). Downloaded files themselves have no size limit.', 413);
     parts.push(part);
   }
-  try { return JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch { throw new AppError('Invalid request.'); }
+  let value: any;
+  try { value = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch { throw new AppError('Invalid request.'); }
+  if (!value || typeof value !== 'object') throw new AppError('Invalid request.');
+  return value;
 }
 
 // ─── Live state ──────────────────────────────────────────────────────────────
@@ -105,11 +108,14 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, id: string, 
     'Content-Type': inline ? types[ext] : 'application/octet-stream',
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(path.basename(full))}`,
     'Accept-Ranges': 'bytes',
+    // Lets a browser resume an interrupted copy of a big file.
+    ETag: `"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`, 'Last-Modified': s.mtime.toUTCString(),
   };
   let start = 0, end = s.size - 1, status = 200;
-  if (req.headers.range) {
-    const m = req.headers.range.match(/^bytes=(\d*)-(\d*)$/);
-    if (!m || (!m[1] && !m[2])) { res.writeHead(416, { 'Content-Range': `bytes */${s.size}` }); res.end(); return; }
+  // Anything but one plain range (or a resume of a file that has changed since) gets the whole file.
+  const m = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  const resume = req.headers['if-range'];
+  if (m && (m[1] || m[2]) && (!resume || resume === headers.ETag || resume === headers['Last-Modified'])) {
     if (!m[1]) start = Math.max(0, s.size - Number(m[2])); else start = Number(m[1]);
     if (m[1] && m[2]) end = Math.min(Number(m[2]), end);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= s.size) { res.writeHead(416, { 'Content-Range': `bytes */${s.size}` }); res.end(); return; }
@@ -130,7 +136,8 @@ async function serveZip(req: IncomingMessage, res: ServerResponse, id: string) {
   if (!t || t.status !== 'complete') throw new AppError('This download is not ready yet.', 404);
   const list = await files(id);
   if (!list.length) throw new AppError('This download has no files left.', 404);
-  const root = filename(t.name.replace(/[/\\]/g, '_').slice(0, 200) || 'Harbor download');
+  // Torrent names are free text: make a safe folder name instead of refusing the download.
+  const root = t.name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 200).toWellFormed().replace(/^\.+$/, '') || 'Harbor download';
   const entries: ZipEntry[] = [];
   for (const f of list) {
     const full = await safeFile(jobDir(id), f.path);
@@ -154,7 +161,8 @@ const cookieAge = 30 * 86400;
 const server = createServer(async (req, res) => {
   const host = (req.headers.host || '').toLowerCase();
   if (!allowedHosts().has(host)) { json(res, 403, { error: 'Unrecognized host. Use an address shown in Harbor settings.' }); return; }
-  const url = new URL(req.url || '/', `http://${host}`);
+  let url: URL;
+  try { url = new URL(req.url || '/', `http://${host}`); } catch { json(res, 400, { error: 'Invalid address.' }); return; }
   // Public route: only the personally built APK, no key or user files.
   if (url.pathname === '/android/Harbor.apk' && ['GET', 'HEAD'].includes(req.method || '')) {
     const apk = path.resolve('android/dist/Harbor.apk');
@@ -225,6 +233,7 @@ const server = createServer(async (req, res) => {
         try { ids.push(await add(source, source.toLowerCase().startsWith('magnet:') ? 'magnet' : 'http', { folderId: b.folderId || null, chooseFiles: !!b.chooseFiles })); }
         catch (e) { if (sources.length === 1) throw e; errors.push(e instanceof AppError ? e.message : 'Could not add a link.'); }
       }
+      if (!ids.length) throw new AppError(`None of these links could be added. ${[...new Set(errors)].join(' ')}`);
       json(res, 201, { id: ids[0], ids, errors });
       return;
     }
@@ -239,7 +248,7 @@ const server = createServer(async (req, res) => {
         if (!parsed.files?.length || parsed.files.some((f: any) => path.isAbsolute(f.path) || f.path.split(/[\\/]/).some((part: string) => part === '..' || part === '.') || f.path.includes('\0'))) throw new Error('Unsafe torrent paths');
       } catch { throw new AppError('This isn’t a valid .torrent file.'); }
       const label = String(parsed.name || b.name || 'Torrent download').replace(/\.torrent$/i, '').replace(/[\x00-\x1f/\\]/g, ' ').trim().slice(0, 240) || 'Torrent download';
-      json(res, 201, { id: await add(b.base64, 'torrent', { name: label, folderId: b.folderId || null, chooseFiles: !!b.chooseFiles, isPrivate: !!parsed.private }) });
+      json(res, 201, { id: await add(b.base64, 'torrent', { name: label, folderId: b.folderId || null, chooseFiles: !!b.chooseFiles, infoHash: parsed.infoHash }) });
       return;
     }
     if (url.pathname === '/api/transfers/bulk' && method === 'POST') {
@@ -294,10 +303,6 @@ server.on('error', async (e: any) => {
   await stopEngine().catch(() => {});
   process.exit(1);
 });
-await startEngine();
-server.listen(port, '0.0.0.0', () => {
-  console.log(`Harbor: http://localhost:${port}${localName() ? `  ·  on your WiFi: http://${localName()}:${port}` : ''}\nAccess key: ${accessKeyPath}\nKeep this Mac awake while downloading. Use trusted WiFi only.`);
-});
 let closing = false;
 async function shutdown() {
   if (closing) return;
@@ -310,3 +315,9 @@ async function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// Claim the port before touching the engine: a second copy must not stop the first one's downloads.
+await new Promise<void>(resolve => server.listen(port, '0.0.0.0', resolve));
+await startEngine();
+if (!closing) {
+  console.log(`Harbor: http://localhost:${port}${localName() ? `  ·  on your WiFi: http://${localName()}:${port}` : ''}\nAccess key: ${accessKeyPath}\nKeep this Mac awake while downloading. Use trusted WiFi only.`);
+}

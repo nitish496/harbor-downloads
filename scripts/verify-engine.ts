@@ -4,7 +4,7 @@
  *   HARBOR_DATA_DIR=<same dir as server> node --import tsx scripts/verify-engine.ts
  */
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -101,6 +101,24 @@ try {
   assert.ok(Buffer.from(await tail.arrayBuffer()).equals(single.subarray(single.length - 1000)));
   ok('torrent downloads byte-exact via the engine; range reads work');
 
+  // Browsers resume an interrupted copy only with a validator, and must never mix two versions of a file
+  const fileUrl = `/api/file/${a1.id}?path=single.bin`, etag = tail.headers.get('etag')!;
+  assert.equal((await req(fileUrl, undefined, { Range: 'bytes=100-199', 'If-Range': etag })).status, 206);
+  assert.equal((await req(fileUrl, undefined, { Range: 'bytes=100-199', 'If-Range': '"other"' })).status, 200);
+  assert.equal((await req(fileUrl, undefined, { Range: 'bytes=0-1,5-6' })).status, 200);
+  assert.equal((await req(fileUrl, undefined, { Range: `bytes=${single.length}-` })).status, 416);
+  ok('interrupted copies resume with If-Range; changed files restart');
+
+  // A malformed address or body gets an answer instead of hanging or a server error
+  const status = await new Promise<number>((resolve, reject) => {
+    const u = new URL(base);
+    request({ host: u.hostname, port: u.port, path: '//', headers: { Host: u.host }, timeout: 5000 }, r => { r.resume(); resolve(r.statusCode!); }).on('timeout', () => reject(new Error('GET // was never answered'))).on('error', reject).end();
+  });
+  assert.equal(status, 400);
+  assert.equal((await req('/api/settings', null)).status, 400);
+  assert.equal((await req('/api/transfers', { source: 'http://10.0.0.1/a\nhttp://10.0.0.2/b' })).status, 400, 'nothing added is not a success');
+  ok('malformed requests are answered cleanly');
+
   // 2) Multi-file torrent with "choose files first": waits paused, then downloads only the chosen file
   mkdirSync(path.join(seedRoot, 'Pack'), { recursive: true });
   const fa = randomBytes(1024 * 1024 + 11), fb = randomBytes(2 * 1024 * 1024 + 7);
@@ -119,6 +137,30 @@ try {
   const got = Buffer.from(await (await req(`/api/file/${a2.id}?path=${encodeURIComponent('Pack/a.mkv')}`)).arrayBuffer());
   assert.ok(got.equals(fa));
   ok('choose-files-before-start works: paused for selection, then only the chosen file');
+
+  // Retry keeps the chosen files (the paused torrent has no seed, so it never finishes in between)
+  const t2b = torrent('Again', [{ path: ['a.bin'], data: fa }, { path: ['b.bin'], data: fb }], seedUrl + 'missing/');
+  const a2b = await post('/api/torrent', { base64: t2b.toString('base64'), chooseFiles: true });
+  created.push(a2b.id);
+  await until(a2b.id, t => t.status === 'paused' && t.awaiting_selection === 1, 'awaiting file choice');
+  assert.equal((await req('/api/torrent', { base64: t2b.toString('base64') })).status, 409, 'same .torrent twice');
+  await post(`/api/transfers/${a2b.id}`, { action: 'select', indices: [1], start: true });
+  await post(`/api/transfers/${a2b.id}`, { action: 'cancel' });
+  await post(`/api/transfers/${a2b.id}`, { action: 'retry' });
+  await until(a2b.id, t => ['queued', 'active'].includes(t.status), 'retry after cancel');
+  const d2b = await (await req(`/api/transfers/${a2b.id}`)).json() as any;
+  assert.deepEqual(d2b.files.map((f: any) => f.selected), [true, false]);
+  ok('cancel and retry keep the chosen files; adding the same .torrent twice is rejected');
+
+  // A payload may contain .torrent files, and torrent names may contain characters no file name can
+  writeFileSync(path.join(seedRoot, 'inner.torrent'), fa);
+  const t2c = torrent('inner.torrent', [{ path: ['inner.torrent'], data: fa }], seedUrl);
+  const a2c = await post('/api/torrent', { base64: t2c.toString('base64') });
+  created.push(a2c.id);
+  await until(a2c.id, t => t.status === 'complete', '.torrent payload');
+  assert.deepEqual(((await (await req(`/api/files/${a2c.id}`)).json()) as any).files.map((f: any) => f.name), ['inner.torrent']);
+  await post(`/api/file/${a2c.id}`, { action: 'rename', path: 'inner.torrent', name: 'Inner.torrent' });
+  ok('downloaded .torrent files are listed; case-only renames work');
 
   // 3) ZIP of a finished torrent folder
   const zipRes = await req(`/api/zip/${a1.id}`);
@@ -143,6 +185,13 @@ try {
   await until(m.id, t => t.status === 'paused', 'bulk pause');
   await post('/api/transfers/bulk', { action: 'resume' });
   await until(m.id, t => ['queued', 'active'].includes(t.status), 'bulk resume');
+  const choose = await post('/api/transfers', { source: `magnet:?xt=urn:btih:${randomBytes(20).toString('hex')}&dn=choose`, chooseFiles: true });
+  created.push(choose.id);
+  await until(choose.id, t => ['queued', 'active'].includes(t.status), 'choose-files magnet');
+  await post('/api/transfers/bulk', { action: 'pause' });
+  await until(choose.id, t => t.status === 'paused', 'bulk pause');
+  await post('/api/transfers/bulk', { action: 'resume' });
+  assert.equal((await until(choose.id, t => ['queued', 'active'].includes(t.status), 'bulk resume')).awaiting_selection, 2, 'still asks which files to download');
   ok('magnets show their name instantly; duplicates rejected; pause all / resume all work');
 
   // 5) Settings reach the live engine
