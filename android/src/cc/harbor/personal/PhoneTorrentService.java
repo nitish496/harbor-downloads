@@ -17,6 +17,7 @@ public final class PhoneTorrentService extends Service {
     public static volatile boolean running = false;
     public static final String FETCH = "fetch", IMPORT = "import", DOWNLOAD = "download", PAUSE = "pause", DELETE = "delete", PRIORITIES = "priorities";
     private static final long METADATA_WINDOW = 5 * 60 * 1000;
+    private static final long WAKE_WINDOW = 10 * 60 * 1000; // renewed every second while downloads run
 
     /** Same long-running public trackers as the Mac engine. Never added to private torrents. */
     static final String[] TRACKERS = {
@@ -41,6 +42,7 @@ public final class PhoneTorrentService extends Service {
     private final Map<String, PendingMetadata> metadataRequests = new ConcurrentHashMap<>();
     private final Map<String, Integer> trackerFailures = new ConcurrentHashMap<>();
     private long lastSpeed;
+    private int lastStartId;
 
     private SessionManager engine() {
         if (stopping) throw new IllegalStateException("Service stopped");
@@ -130,7 +132,8 @@ public final class PhoneTorrentService extends Service {
             return;
         }
         wakeLock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Harbor:PhoneTorrent");
-        wakeLock.acquire(6L * 60 * 60 * 1000);
+        wakeLock.setReferenceCounted(false);
+        wakeLock.acquire(WAKE_WINDOW);
         JSONArray records = PhoneStore.list(this);
         for (int i = 0; i < records.length(); i++) {
             JSONObject r = records.optJSONObject(i);
@@ -147,10 +150,11 @@ public final class PhoneTorrentService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || stopping) { stopSelf(); return START_NOT_STICKY; }
+        lastStartId = startId;
+        if (intent == null || stopping) { stopSelf(startId); return START_NOT_STICKY; }
         final String id = intent.getStringExtra("id"), action = intent.getAction();
         final boolean deleteFiles = intent.getBooleanExtra("deleteFiles", true);
-        if (id == null || PhoneStore.get(this, id) == null) { if (workCount.get() == 0 && active.isEmpty() && metadataRequests.isEmpty()) stopSelf(); return START_NOT_STICKY; }
+        if (id == null || PhoneStore.get(this, id) == null) { if (workCount.get() == 0 && active.isEmpty() && metadataRequests.isEmpty()) stopSelf(startId); return START_NOT_STICKY; }
         workCount.incrementAndGet();
         try {
             worker.execute(() -> {
@@ -202,10 +206,11 @@ public final class PhoneTorrentService extends Service {
         finishing.remove(id);
         TorrentHandle h = handleFor(id);
         if (h == null && engine != null) {
-            // A paused download keeps its handle in the session; find it by info hash.
+            // A paused download keeps its handle in the session; find it by info hash, unless that handle belongs to another entry.
             JSONObject r = PhoneStore.get(this, id);
             String hash = r == null ? "" : r.optString("hash");
             if (hash.matches("[0-9a-f]{40}")) h = engine.find(Sha1Hash.parseHex(hash));
+            if (h != null && h.isValid() && !savesTo(h, PhoneStore.payload(this, id))) h = null;
         }
         active.remove(id);
         metadataRequests.remove(id);
@@ -213,7 +218,12 @@ public final class PhoneTorrentService extends Service {
         PhoneStore.delete(this, id, deleteFiles);
     }
 
+    private static boolean savesTo(TorrentHandle h, File directory) {
+        return new File(h.savePath()).getAbsoluteFile().equals(directory.getAbsoluteFile());
+    }
+
     private void fetchMetadata(String id) throws IOException {
+        if (!PhoneStore.get(this, id).optString("source").startsWith("magnet:")) throw new IOException("This .torrent file couldn’t be read. Delete this entry and open the file again.");
         PhoneDiagnostics.stage(this, "fetching magnet metadata only");
         error_code ec = new error_code();
         add_torrent_params params = libtorrent.parse_magnet_uri(PhoneStore.get(this, id).optString("source"), ec);
@@ -294,6 +304,8 @@ public final class PhoneTorrentService extends Service {
         SessionManager session = engine();
         PhoneDiagnostics.stage(this, "adding payload download");
         TorrentHandle h = session.find(ti.infoHash());
+        // A paused duplicate entry keeps a handle that saves into its own folder; this entry needs its own.
+        if (h != null && !savesTo(h, destination)) { session.remove(h); h = null; }
         if (h == null) {
             error_code ec = new error_code();
             add_torrent_params params = add_torrent_params.load_torrent_file(PhoneStore.metadata(this, id).getAbsolutePath(), ec);
@@ -304,7 +316,9 @@ public final class PhoneTorrentService extends Service {
             byte_vector bytes = new byte_vector();
             for (Priority priority : p) bytes.add(priority.swig());
             params.set_file_priorities(bytes);
-            session.swig().async_add_torrent(params);
+            // Added before returning, so a pause or delete right after this finds the torrent.
+            torrent_handle added = session.swig().add_torrent(params, ec);
+            if (ec.value() != 0 || added == null || !added.is_valid()) throw new IOException("Couldn’t start this torrent.");
         } else {
             h.prioritizeFiles(p);
             h.unsetFlags(TorrentFlags.AUTO_MANAGED);
@@ -381,7 +395,11 @@ public final class PhoneTorrentService extends Service {
         final long speed = total;
         timer.post(() -> {
             if (stopping) return;
-            if (workCount.get() == 0 && active.isEmpty() && metadataRequests.isEmpty()) { stopForeground(true); stopSelf(); return; }
+            if (workCount.get() == 0 && active.isEmpty() && metadataRequests.isEmpty()) {
+                // False when a new command is already on its way: keep running so it isn't dropped.
+                if (stopSelfResult(lastStartId)) { stopForeground(true); return; }
+            }
+            wakeLock.acquire(WAKE_WINDOW);
             if (speed != lastSpeed || speed == 0) {
                 lastSpeed = speed;
                 String text = active.isEmpty() ? "Fetching torrent details…" : active.size() + (active.size() == 1 ? " download" : " downloads") + " · " + TorrentActivity.bytes(speed) + "/s";
