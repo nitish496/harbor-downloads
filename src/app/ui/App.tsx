@@ -72,6 +72,7 @@ export default function App() {
     if (auth === 'login') return;
     let source: EventSource | null = null, poll: ReturnType<typeof setInterval> | undefined, closed = false;
     const connect = () => {
+      if (closed) return; // signed in or out while the first request was running
       source = new EventSource('/api/events');
       source.addEventListener('state', e => receive(JSON.parse((e as MessageEvent).data)));
       source.onerror = () => {

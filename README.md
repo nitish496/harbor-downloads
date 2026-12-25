@@ -58,10 +58,10 @@ npx tsc --noEmit
 npm run build
 npm run verify:engine    # end-to-end against a running server + real aria2 (local web seed, no internet)
 npm run verify:zip64     # writes and validates a 4.3 GB ZIP64 archive (needs ~4.5 GB free, Python 3)
-npm run test:e2e         # Playwright UI suite against a running server
+npm run test:e2e         # Playwright UI suite against a running server (first time: npx playwright install chromium)
 ```
 
-`verify:engine` and `test:e2e` read the access key from `HARBOR_DATA_DIR` (default `data/`), so point them at the same data directory as the running server. The older `scripts/verify-*.ts` checks need internet access to public test files.
+`verify:engine` and `test:e2e` read the access key from `HARBOR_DATA_DIR` (default `data/`), so point them at the same data directory as the running server. If the server isn't on port 4310, set `HARBOR_URL` too. The older `verify-api`, `verify-direct-resume`, `verify-restart` and `verify-selection` scripts only work on port 4310, and the first two download a small public file from ubuntu.com.
 
 ## Honest limits
 

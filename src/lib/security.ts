@@ -6,7 +6,10 @@ import ipaddr from 'ipaddr.js';
 
 export class AppError extends Error { constructor(message: string, public status=400) { super(message); } }
 export function publicIP(address: string) {
-  try { let ip=ipaddr.parse(address); if(ip.kind()==='ipv6' && (ip as ipaddr.IPv6).isIPv4MappedAddress()) ip=(ip as ipaddr.IPv6).toIPv4Address(); return ip.range()==='unicast'; } catch { return false; }
+  try { let ip=ipaddr.parse(address); if(ip.kind()==='ipv6' && (ip as ipaddr.IPv6).isIPv4MappedAddress()) ip=(ip as ipaddr.IPv6).toIPv4Address();
+    // Public IPv6 is 2000::/3 only; ipaddr.js also calls e.g. ::7f00:1 (an embedded 127.0.0.1) unicast.
+    if(ip.kind()==='ipv6' && ((ip as ipaddr.IPv6).parts[0]&0xe000)!==0x2000) return false;
+    return ip.range()==='unicast'; } catch { return false; }
 }
 export async function safeURL(input: string) {
   let url: URL; try { url=new URL(input); } catch { throw new AppError('Enter a valid HTTPS or HTTP file link.'); }
@@ -17,7 +20,7 @@ export async function safeURL(input: string) {
   if(!addresses.length || addresses.some(a=>!publicIP(a.address))) throw new AppError('Links to local or reserved network addresses are blocked.');
   return {url,addresses};
 }
-export function filename(input:string) { if(!input || input.length>240 || /[\x00-\x1f/\\]/.test(input) || ['.','..'].includes(input) || input.endsWith('.aria2')) throw new AppError('Choose a filename without slashes or control characters.'); return input; }
+export function filename(input:string) { if(!input || input.length>240 || /[\x00-\x1f/\\]/.test(input) || ['.','..'].includes(input) || input.endsWith('.aria2') || input.startsWith('.harbor-')) throw new AppError('Choose a filename without slashes or control characters.'); return input; }
 export async function safeFile(root:string, relative:string) {
   if(!relative || relative.includes('\0') || path.isAbsolute(relative)) throw new AppError('Invalid file path.');
   const base=await realpath(root);const resolved=path.resolve(base,relative); const inside=(p:string)=>p.startsWith(base+path.sep);

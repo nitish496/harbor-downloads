@@ -1,4 +1,4 @@
-import { open, readFile, writeFile, rm, stat, type FileHandle } from 'node:fs/promises';
+import { open, readFile, writeFile, readdir, rename, rm, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { Agent, request, type Dispatcher } from 'undici';
 import { AppError, safeURL, pinnedLookup } from './security';
@@ -109,6 +109,11 @@ export function discard(body: { on: (e: string, f: () => void) => unknown; destr
   body.destroy();
 }
 
+/** Local write failures are not network errors: retrying the connection cannot fix them. */
+export function writeError(e: any) {
+  return ['ENOSPC', 'EDQUOT'].includes(e?.code) ? new AppError('Paused because your disk is full. Free some space, then resume.', 409) : new AppError('Harbor could not write this file to your disk. Check the disk, then retry.', 409);
+}
+
 const transient = (e: unknown) => !(e instanceof AppError) || e.status >= 500;
 
 export async function download(job: { source: string; name: string; validator: string | null }, dir: string, o: Options) {
@@ -118,6 +123,7 @@ export async function download(job: { source: string; name: string; validator: s
   const local = new AbortController();
   const abort = () => local.abort();
   o.signal.addEventListener('abort', abort, { once: true });
+  if (o.signal.aborted) abort(); // cancelled before we got here: the event will never fire again
   const signal = local.signal;
 
   let saved: SavedState | null = null;
@@ -152,8 +158,9 @@ export async function download(job: { source: string; name: string; validator: s
     } else if (res.statusCode === 206 && range) {
       ranged = true;
       total = Number(range[3]);
-      validator = validatorOf(res.headers);
-      if (saved && saved.total === total && firstPending && Number(range[1]) === firstPending.pos) {
+      // A 206 may omit Last-Modified; what matters is that it doesn't contradict the saved validator.
+      validator = validatorOf(res.headers) || saved?.validator || null;
+      if (saved && saved.total === total && saved.validator === validator && firstPending && Number(range[1]) === firstPending.pos) {
         segments = saved.segments.map(s => ({ start: s.start, end: s.end, pos: s.pos }));
         first = { res, segment: segments.find(s => s.pos === firstPending.pos && s.start === firstPending.start)! };
       } else if (Number(range[1]) === 0) {
@@ -161,8 +168,10 @@ export async function download(job: { source: string; name: string; validator: s
         segments = total >= MIN_PARALLEL_SIZE ? plan(total, o.connections) : [{ start: 0, end: total - 1, pos: 0 }];
         first = { res, segment: segments[0] };
       } else {
+        // The file changed and the server ignored If-Range: forget the old progress so a retry starts clean.
         discard(res.body);
-        throw new AppError('The source returned an invalid resume range. Retry to start again.', 409);
+        await rm(path.join(dir, STATE), { force: true });
+        throw new AppError('The file changed on the server. Retry to start again.', 409);
       }
     } else if (res.statusCode === 200) {
       // No range support (or the file changed): single connection from byte 0.
@@ -174,6 +183,11 @@ export async function download(job: { source: string; name: string; validator: s
       first = { res, segment: segments[0] };
     } else if (res.statusCode === 416) {
       discard(res.body);
+      // Only "bytes */0" means an empty file. Otherwise the remote file shrank below what we already had.
+      if (saved || !/^bytes \*\/0$/.test(String(res.headers['content-range'] || 'bytes */0'))) {
+        await rm(path.join(dir, STATE), { force: true });
+        throw new AppError('The file changed on the server. Retry to start again.', 409);
+      }
       total = 0; segments = [];
     } else {
       discard(res.body);
@@ -188,15 +202,20 @@ export async function download(job: { source: string; name: string; validator: s
     // 2) Space check and file setup (sparse preallocation on APFS/ext4).
     const remaining = total ? segments.reduce((n, s) => n + Math.max(0, s.end - s.pos + 1), 0) : 0;
     if (remaining > (await o.freeSpace()) - reserve) throw new AppError(`This file needs ${(remaining / 1024 ** 3).toFixed(1)} GB but your disk doesn't have that much free space.`, 409);
-    const exists = await stat(target).then(() => true).catch(() => false);
-    fh = await open(target, saved && exists ? 'r+' : 'w');
+    // Starting over: this folder belongs to this one download, so drop partial data saved under an older name.
+    if (!saved) for (const old of await readdir(dir)) if (old !== name) await rm(path.join(dir, old), { recursive: true, force: true });
+    fh = await open(target, saved ? 'r+' : 'w');
     if (total && ranged) await fh.truncate(total);
 
-    const persist = async () => {
+    // One write at a time, then an atomic rename: a crash never leaves half-written progress behind.
+    let saving = Promise.resolve();
+    const persist = () => saving = saving.then(async () => {
       if (!ranged || !validator || !total) return;
       const body: SavedState = { name, validator, total, segments: segments.map(({ start, end, pos }) => ({ start, end, pos })) };
-      await writeFile(path.join(dir, STATE), JSON.stringify(body)).catch(() => {});
-    };
+      const file = path.join(dir, STATE);
+      await writeFile(file + '.tmp', JSON.stringify(body));
+      await rename(file + '.tmp', file);
+    }).catch(() => {});
     await persist();
 
     // 3) Progress, persistence and disk watch.
@@ -238,7 +257,7 @@ export async function download(job: { source: string; name: string; validator: s
         await o.bucket.take(data.length, signal);
         let written = 0;
         while (written < data.length) {
-          const r = await fh!.write(data, written, data.length - written, seg.pos + written);
+          const r = await fh!.write(data, written, data.length - written, seg.pos + written).catch(e => { throw writeError(e); });
           written += r.bytesWritten;
         }
         seg.pos += data.length;
@@ -264,10 +283,12 @@ export async function download(job: { source: string; name: string; validator: s
                 if (validator) headers['if-range'] = validator;
                 response = await request(probe.url, { dispatcher: agent, signal, headers, headersTimeout: 30000, bodyTimeout: 60000 });
                 const r = String(response.headers['content-range'] || '').match(/^bytes (\d+)-(\d+)\/(\d+)$/);
-                if (response.statusCode !== 206 || !r || Number(r[1]) !== seg.pos || Number(r[3]) !== total) {
+                const now = validatorOf(response.headers);
+                if (response.statusCode !== 206 || !r || Number(r[1]) !== seg.pos || Number(r[3]) !== total || (now && validator && now !== validator)) {
                   const status = response.statusCode;
                   discard(response.body); response = undefined;
-                  if (status === 200) throw new AppError('The file changed on the server while downloading. Retry to start again.', 409);
+                  if (!ranged) throw new AppError('The connection dropped and the source does not support resuming. Retry to start again.', 409);
+                  if (status === 200 || status === 206) throw new AppError('The file changed on the server while downloading. Retry to start again.', 409);
                   // Many hosts cap connections per client: extra connections are best-effort and hand their work back.
                   if (id !== 0 && [403, 429, 503].includes(status)) { seg.owner = undefined; return; }
                   throw new AppError(`The source returned HTTP ${status} for part of the file.`, 503);
@@ -315,6 +336,7 @@ export async function download(job: { source: string; name: string; validator: s
     const completed = done();
     if (total && completed !== total) throw new AppError('The source ended before the file was complete. Retry to resume.', 409);
     await fh.sync().catch(() => {});
+    await saving;
     await rm(path.join(dir, STATE), { force: true });
     o.onProgress({ completed, total: total || completed, speed: 0, connections: 0, validator, name });
     return { completed, total: total || completed, name, validator };

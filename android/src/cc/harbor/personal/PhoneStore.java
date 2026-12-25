@@ -138,7 +138,7 @@ public final class PhoneStore {
     public static void ready(Context c, String id, byte[] bytes) throws IOException {
         TorrentInfo ti = new TorrentInfo(bytes);
         validateInfo(c, id, ti);
-        try (FileOutputStream out = new FileOutputStream(metadata(c, id))) { out.write(bytes); }
+        writeAtomic(metadata(c, id), bytes);
         writeFileList(c, id, ti);
         JSONObject r = get(c, id);
         boolean choose = r != null && r.optBoolean("choose_files");

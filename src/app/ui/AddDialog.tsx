@@ -19,6 +19,7 @@ export function AddDialog({ initial = '', initialFile, folders, onClose, onAdded
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
+    if (busy) return; // ⌘Enter skips the disabled button
     setBusy(true); setError('');
     try {
       if (file) {
