@@ -43,6 +43,12 @@ public final class PhoneTorrentService extends Service {
     private final Map<String, Integer> trackerFailures = new ConcurrentHashMap<>();
     private long lastSpeed;
     private int lastStartId;
+    private static final class PendingDeletion {
+        final Sha1Hash hash;
+        final CountDownLatch finished = new CountDownLatch(1);
+        PendingDeletion(Sha1Hash hash) { this.hash = hash; }
+    }
+    private volatile PendingDeletion pendingDeletion;
 
     private SessionManager engine() {
         if (stopping) throw new IllegalStateException("Service stopped");
@@ -50,8 +56,15 @@ public final class PhoneTorrentService extends Service {
             PhoneDiagnostics.stage(this, "starting native session");
             engine = new SessionManager();
             engine.addListener(new AlertListener() {
-                public int[] types() { return new int[]{AlertType.CACHE_FLUSHED.swig(), AlertType.TRACKER_ERROR.swig(), AlertType.METADATA_RECEIVED.swig(), AlertType.SAVE_RESUME_DATA.swig(), AlertType.METADATA_FAILED.swig(), AlertType.SAVE_RESUME_DATA_FAILED.swig()}; }
+                public int[] types() { return new int[]{AlertType.CACHE_FLUSHED.swig(), AlertType.TRACKER_ERROR.swig(), AlertType.METADATA_RECEIVED.swig(), AlertType.SAVE_RESUME_DATA.swig(), AlertType.METADATA_FAILED.swig(), AlertType.SAVE_RESUME_DATA_FAILED.swig(), AlertType.TORRENT_DELETED.swig(), AlertType.TORRENT_DELETE_FAILED.swig()}; }
                 public void alert(Alert<?> alert) {
+                    PendingDeletion deletion = pendingDeletion;
+                    if (deletion != null) {
+                        InfoHash hashes = null;
+                        if (alert instanceof TorrentDeletedAlert) hashes = ((TorrentDeletedAlert) alert).getInfoHashes();
+                        if (alert instanceof TorrentDeleteFailedAlert) hashes = ((TorrentDeleteFailedAlert) alert).getInfoHashes();
+                        if (hashes != null && deletion.hash.equals(hashes.getBest())) deletion.finished.countDown();
+                    }
                     if (stopping || !(alert instanceof TorrentAlert)) return;
                     TorrentHandle handle = ((TorrentAlert<?>) alert).handle();
                     if (handle == null || !handle.isValid()) return;
@@ -201,7 +214,7 @@ public final class PhoneTorrentService extends Service {
         PhoneStore.update(this, id, "state", state, "speed", 0, "upload", 0);
     }
 
-    private void delete(String id, boolean deleteFiles) {
+    private void delete(String id, boolean deleteFiles) throws IOException {
         PhoneDiagnostics.stage(this, "removing torrent");
         finishing.remove(id);
         TorrentHandle h = handleFor(id);
@@ -214,7 +227,23 @@ public final class PhoneTorrentService extends Service {
         }
         active.remove(id);
         metadataRequests.remove(id);
-        if (h != null && h.isValid()) engine.remove(h);
+        if (h != null && h.isValid()) {
+            if (deleteFiles) {
+                // Removal is asynchronous: wait for the engine's last writes, or they recreate the folder deleted below.
+                PendingDeletion deletion = new PendingDeletion(new Sha1Hash(h.swig().info_hashes().get_best()));
+                pendingDeletion = deletion;
+                try {
+                    engine.remove(h, SessionHandle.DELETE_FILES);
+                    if (!deletion.finished.await(5, TimeUnit.SECONDS))
+                        throw new IOException("The engine is still removing this download. Try deleting it again.");
+                } catch (InterruptedException closing) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Deleting this download was interrupted. Try again.", closing);
+                } finally {
+                    pendingDeletion = null;
+                }
+            } else engine.remove(h);
+        }
         PhoneStore.delete(this, id, deleteFiles);
     }
 
