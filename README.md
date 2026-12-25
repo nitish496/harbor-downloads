@@ -2,6 +2,14 @@
 
 Your own torrent and download server, running on your Mac and used from any browser or phone. It's a self-hosted alternative to cloud downloaders like Seedr. Harbor has **no 2 GB cap, no file-size limit and no subscription**. Files only have to fit on your disk.
 
+### From a link to your library
+
+| Add | Control | Open |
+| --- | --- | --- |
+| Paste an HTTP link or magnet, or import a torrent file. | Choose files, pause, retry, and set throughput limits. | Stream completed media in a browser or open it on Android. |
+
+[Run on macOS](#run-on-your-mac) · [Android setup](android/README.md) · [Local checks](#checks) · [MIT license](LICENSE)
+
 ## Features
 
 **Downloading**
