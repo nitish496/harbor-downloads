@@ -40,6 +40,7 @@ for (const [name, definition] of [
   ['priority', 'INTEGER NOT NULL DEFAULT 0'],
   ['awaiting_selection', 'INTEGER NOT NULL DEFAULT 0'],
   ['completed_at', 'TEXT'],
+  ['selection', 'TEXT'],
 ]) {
   if (!transferColumns.has(name)) db.exec(`ALTER TABLE transfers ADD COLUMN ${name} ${definition}`);
 }
@@ -49,8 +50,9 @@ const accessPath = path.join(dataDir, 'access-key.txt');
 if (!db.prepare('SELECT id FROM owner').get()) {
   const key = randomBytes(18).toString('base64url');
   const salt = randomBytes(16).toString('hex');
-  db.prepare('INSERT INTO owner VALUES(?,?,?)').run(ownerId, scryptSync(key, salt, 64).toString('hex'), salt);
+  // Key file first: if this fails, the next start tries again instead of leaving an owner nobody can sign in as.
   writeFileSync(accessPath, key + '\n', { mode: 0o600 });
+  db.prepare('INSERT INTO owner VALUES(?,?,?)').run(ownerId, scryptSync(key, salt, 64).toString('hex'), salt);
 }
 if (existsSync(accessPath)) chmodSync(accessPath, 0o600);
 export const accessKeyPath = accessPath;
@@ -84,13 +86,14 @@ export type Transfer = {
   folder_id: string | null; completed: number; total: number; speed: number; upload_speed: number; error: string | null;
   validator: string | null; created_at: string; updated_at: string; completed_at: string | null; metadata_pending: number;
   connections: number | null; seeders: number | null; peers: number | null; priority: number; awaiting_selection: number;
+  selection: string | null; // chosen torrent file numbers, e.g. "1,3"; null = all
 };
 const selectAll = db.prepare('SELECT * FROM transfers WHERE owner_id=? ORDER BY created_at DESC');
 const selectOne = db.prepare('SELECT * FROM transfers WHERE id=? AND owner_id=?');
 export const rows = () => selectAll.all(ownerId) as unknown as Transfer[];
 export const transfer = (id: string) => selectOne.get(id, ownerId) as Transfer | undefined;
 
-const updatable = new Set(['name', 'status', 'gid', 'folder_id', 'completed', 'total', 'speed', 'upload_speed', 'error', 'validator', 'metadata_pending', 'connections', 'seeders', 'peers', 'priority', 'awaiting_selection', 'completed_at']);
+const updatable = new Set(['name', 'status', 'gid', 'folder_id', 'completed', 'total', 'speed', 'upload_speed', 'error', 'validator', 'metadata_pending', 'connections', 'seeders', 'peers', 'priority', 'awaiting_selection', 'completed_at', 'selection']);
 const statements = new Map<string, ReturnType<typeof db.prepare>>();
 export function update(id: string, fields: Partial<Record<keyof Transfer, unknown>>) {
   const entries = Object.entries(fields).filter(([k, v]) => updatable.has(k) && v !== undefined);

@@ -25,6 +25,8 @@ let trackers: string[] = builtInTrackers;
 const missing = new Map<string, number>();
 const workers = new Map<string, { abort: AbortController; done: Promise<void>; connections: number }>();
 const queues = new Map<string, Promise<unknown>>();
+const adding = new Set<string>(); // in the engine, but not in the database yet
+const deleted = new Set<string>(); // removed by the owner since Harbor started
 const httpBucket = new Bucket();
 const listeners = new Set<() => void>();
 export const onTick = (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); };
@@ -68,13 +70,14 @@ function ariaArgs(s: Settings) {
 
 export async function startEngine() {
   await mkdir(downloadsDir, { recursive: true });
-  stopping = false;
   // Interrupted direct downloads continue automatically; paused ones stay paused.
   db.prepare("UPDATE transfers SET status='queued',speed=0 WHERE kind='http' AND status='active'").run();
   db.prepare("UPDATE transfers SET speed=0,upload_speed=0 WHERE status!='active'").run();
   applySettings(settings(), false);
   trackers = await loadTrackers(dataDir).catch(() => builtInTrackers);
+  if (stopping) return;
   await aria2.start(dataDir, () => ariaArgs(settings()));
+  if (stopping) return;
   timer = setInterval(() => void tick(), 1000);
   await tick();
   // Refresh the tracker list daily without restarting the engine.
@@ -96,6 +99,10 @@ export async function applySettings(s: Settings, live = true) {
 
 // ─── Direct (HTTP) downloads ────────────────────────────────────────────────
 
+function httpLabel(source: string) {
+  try { return filename(decodeURIComponent(new URL(source).pathname.split('/').pop() || '') || 'download'); } catch { return 'download'; }
+}
+
 function startHTTP(t: Transfer) {
   if (workers.has(t.id)) return;
   const abort = new AbortController();
@@ -108,17 +115,22 @@ function startHTTP(t: Transfer) {
       await mkdir(jobDir(t.id), { recursive: true });
       const s = settings();
       let lastName = t.name;
+      // Adopt the server's file name only while the row still has its automatic name; the owner's renames stick.
+      const automatic = t.name === httpLabel(t.source);
+      const adopt = (name: string) => {
+        const mine = automatic && transfer(t.id)?.name === lastName;
+        if (mine) lastName = name;
+        return mine ? name : undefined;
+      };
       const result = await httpDownload({ source: t.source, name: filename(t.name), validator: t.validator }, jobDir(t.id), {
         signal: abort.signal, connections: s.httpConnections, bucket: httpBucket, reserve: RESERVE,
         freeSpace: async () => (await disk()).free,
         onProgress: p => {
           entry.connections = p.connections;
-          const fields: Record<string, unknown> = { completed: p.completed, total: p.total, speed: p.speed, connections: p.connections, validator: p.validator };
-          if (p.name !== lastName) { fields.name = p.name; lastName = p.name; }
-          update(t.id, fields);
+          update(t.id, { completed: p.completed, total: p.total, speed: p.speed, connections: p.connections, validator: p.validator, name: p.name !== lastName ? adopt(p.name) : undefined });
         },
       });
-      update(t.id, { status: 'complete', total: result.total, completed: result.completed, speed: 0, connections: 0, error: null, name: result.name });
+      update(t.id, { status: 'complete', total: result.total, completed: result.completed, speed: 0, connections: 0, error: null, name: adopt(result.name) });
     } catch (e) {
       if (abort.signal.aborted && !(e instanceof AppError)) return;
       const message = e instanceof AppError ? e.message : 'The source disconnected or could not be reached. Retry to resume.';
@@ -138,7 +150,7 @@ function scheduleHTTP(all: Transfer[]) {
 
 const statusMap: Record<string, Transfer['status']> = { waiting: 'queued', active: 'active', paused: 'paused', complete: 'complete', error: 'error', removed: 'cancelled' };
 const ariaErrors: Record<string, string> = {
-  '3': 'The torrent source could not be found.', '9': 'Not enough disk space for this torrent.', '13': 'A file with this name already exists in the download folder.',
+  '3': 'The torrent source could not be found.', '12': 'This torrent is already in your list.', '9': 'Not enough disk space for this torrent.', '13': 'A file with this name already exists in the download folder.',
   '16': 'Could not create the download file.', '18': 'Could not create the download folder.', '19': 'The tracker address could not be resolved. Check your internet connection.',
   '24': 'Authorization failed.', '26': 'The torrent file is invalid or corrupt.', '28': 'This torrent could not be added.',
 };
@@ -171,9 +183,34 @@ async function tick() {
       pending.forEach((task, n) => { const r = info[n] as any; if (r && !(r instanceof Error) && byGid.has(task.gid)) byGid.get(task.gid).bittorrent = r.bittorrent; });
       const free = (await disk()).free;
       for (const t of torrents) await serial(t.id, () => syncTorrent(t.id, byGid, byDir, peerLists, free));
+      for (const task of tasks) await dropOrphan(task);
     }
     for (const fn of listeners) { try { fn(); } catch { /* listener errors never stop the engine */ } }
   } catch { /* a tick must never crash the server */ } finally { busy = false; }
+}
+
+/** A restarted engine restores its saved session, including torrents deleted or cancelled while it was down. */
+async function dropOrphan(task: any) {
+  const dir = path.resolve(task.dir || '/'), id = path.basename(dir);
+  if (path.dirname(dir) !== downloadsDir || !/^[a-f0-9-]{36}$/.test(id) || adding.has(id)) return;
+  const wanted = () => { const t = transfer(id); return t && (t.status !== 'cancelled' || !['active', 'waiting', 'paused'].includes(task.status)); };
+  if (wanted()) return;
+  await serial(id, async () => {
+    if (adding.has(id) || wanted()) return; // re-check: a retry may have been running
+    await removeTask(task.gid);
+    if (deleted.has(id)) await rm(jobDir(id), { recursive: true, force: true });
+  });
+}
+
+/** Remove a task and wait until the engine has closed its files. */
+async function removeTask(gid: string) {
+  await rpc('aria2.forceRemove', [gid]).catch(() => {});
+  for (let n = 0; n < 30; n++) {
+    const task = await rpc('aria2.tellStatus', [gid, ['status']]).catch(() => null);
+    if (!task || !['active', 'waiting', 'paused'].includes(task.status)) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  await rpc('aria2.removeDownloadResult', [gid]).catch(() => {});
 }
 
 async function syncTorrent(id: string, byGid: Map<string, any>, byDir: Map<string, any>, peerLists: Map<string, any[]>, free: number) {
@@ -219,7 +256,10 @@ async function syncTorrent(id: string, byGid: Map<string, any>, byDir: Map<strin
 
 // ─── Commands ────────────────────────────────────────────────────────────────
 
-export type AddOptions = { name?: string; folderId?: string | null; chooseFiles?: boolean; isPrivate?: boolean };
+export type AddOptions = { name?: string; folderId?: string | null; chooseFiles?: boolean; infoHash?: string };
+
+// Never announce private torrents to public trackers. Read from the file itself, so a retry knows it too.
+const privateTorrent = (base64: string) => Buffer.from(base64, 'base64').includes('7:privatei1e');
 
 export async function add(source: string, kind: Transfer['kind'], o: AddOptions = {}) {
   await space();
@@ -233,24 +273,37 @@ export async function add(source: string, kind: Transfer['kind'], o: AddOptions 
     if (duplicate) throw new AppError(`This torrent is already in your list as “${duplicate.name}”.`, 409);
   }
   if (kind !== 'http' && !engineReady) throw new AppError(aria2.issue, 503);
+  if (o.infoHash) {
+    // The engine refuses to run one torrent twice.
+    const lists = await aria2.multicall([['aria2.tellActive', ['dir', 'infoHash']], ['aria2.tellWaiting', 0, 1000, ['dir', 'infoHash']]]);
+    const running = (lists.filter(Array.isArray) as any[][]).flat().find(task => task.infoHash === o.infoHash);
+    const duplicate = running && transfer(path.basename(running.dir));
+    if (duplicate) throw new AppError(`This torrent is already in your list as “${duplicate.name}”.`, 409);
+  }
   if (o.folderId && !db.prepare('SELECT id FROM folders WHERE id=? AND owner_id=?').get(o.folderId, ownerId)) throw new AppError('Folder not found.');
   const id = randomUUID();
   let label = o.name;
   if (!label) {
-    if (kind === 'http') { try { label = filename(decodeURIComponent(new URL(source).pathname.split('/').pop() || '') || 'download'); } catch { label = 'download'; } }
+    if (kind === 'http') label = httpLabel(source);
     else { try { label = new URL(source).searchParams.get('dn') || ''; } catch { label = ''; } label = label.slice(0, 200) || 'Fetching torrent details…'; }
   }
-  await mkdir(jobDir(id), { recursive: true });
   let gid: string | null = null;
   const options: Record<string, string> = { dir: jobDir(id) };
-  if (o.isPrivate) options['bt-tracker'] = ''; // never announce private torrents to public trackers
+  if (kind === 'torrent' && privateTorrent(source)) options['bt-tracker'] = '';
   if (o.chooseFiles && kind === 'magnet') options['pause-metadata'] = 'true';
   if (o.chooseFiles && kind === 'torrent') options.pause = 'true';
-  if (kind === 'torrent') gid = await rpc('aria2.addTorrent', [source, [], options], 20000);
-  if (kind === 'magnet') gid = await rpc('aria2.addUri', [[source], options]);
-  const now = new Date().toISOString();
-  db.prepare('INSERT INTO transfers(id,owner_id,name,source,kind,status,gid,folder_id,created_at,updated_at,metadata_pending,awaiting_selection) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(id, ownerId, label, source, kind, o.chooseFiles && kind === 'torrent' ? 'paused' : 'queued', gid, o.folderId || null, now, now, kind === 'magnet' ? 1 : 0, o.chooseFiles ? (kind === 'magnet' ? 2 : 1) : 0);
+  adding.add(id);
+  try {
+    await mkdir(jobDir(id), { recursive: true });
+    if (kind === 'torrent') gid = await rpc('aria2.addTorrent', [source, [], options], 20000);
+    if (kind === 'magnet') gid = await rpc('aria2.addUri', [[source], options]);
+    const now = new Date().toISOString();
+    db.prepare('INSERT INTO transfers(id,owner_id,name,source,kind,status,gid,folder_id,created_at,updated_at,metadata_pending,awaiting_selection) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, ownerId, label, source, kind, o.chooseFiles && kind === 'torrent' ? 'paused' : 'queued', gid, o.folderId || null, now, now, kind === 'magnet' ? 1 : 0, o.chooseFiles ? (kind === 'magnet' ? 2 : 1) : 0);
+  } catch (e) {
+    await rm(jobDir(id), { recursive: true, force: true });
+    throw e;
+  } finally { adding.delete(id); }
   void tick();
   return id;
 }
@@ -269,7 +322,10 @@ async function readdTorrent(t: Transfer) {
     if (existing.status === 'paused') await rpc('aria2.unpause', [existing.gid]);
     return;
   }
-  const options = { dir: jobDir(t.id) };
+  const options: Record<string, string> = { dir: jobDir(t.id) };
+  if (t.kind === 'torrent' && privateTorrent(t.source)) options['bt-tracker'] = '';
+  if (t.selection) options['select-file'] = t.selection;
+  if (t.awaiting_selection === 2) options['pause-metadata'] = 'true';
   const gid = t.kind === 'torrent' ? await rpc('aria2.addTorrent', [t.source, [], options], 20000) : await rpc('aria2.addUri', [[t.source], options]);
   update(t.id, { gid, metadata_pending: t.kind === 'magnet' && !t.total ? 1 : 0 });
 }
@@ -281,10 +337,10 @@ async function findTask(dir: string) {
 
 export async function action(id: string, name: string, payload: any = {}) {
   return serial(id, async () => {
-    const t = transfer(id);
+    if (['pause', 'cancel', 'delete'].includes(name)) await stopWorker(id);
+    const t = transfer(id); // after stopWorker: the download may have finished at that very moment
     if (!t) throw new AppError('Transfer not found.', 404);
     const torrent = t.kind !== 'http';
-    if (['pause', 'cancel', 'delete'].includes(name)) await stopWorker(id);
     switch (name) {
       case 'pause': {
         if (!['active', 'queued'].includes(t.status)) throw new AppError('This transfer is not running.');
@@ -301,16 +357,16 @@ export async function action(id: string, name: string, payload: any = {}) {
           if (t.status === 'paused' && t.gid) resumed = await rpc('aria2.unpause', [t.gid]).then(() => true).catch(() => false);
           if (!resumed) await readdTorrent(t);
         }
-        update(id, { status: 'queued', error: null, awaiting_selection: 0 });
+        // A magnet still fetching its file list keeps waiting for the owner's choice.
+        update(id, { status: 'queued', error: null, awaiting_selection: t.awaiting_selection === 2 ? 2 : 0 });
         break;
       }
       case 'cancel': case 'delete': {
-        if (torrent && t.gid && !['complete', 'cancelled'].includes(t.status)) {
-          await rpc('aria2.forceRemove', [t.gid]).catch(() => {});
-          await rpc('aria2.removeDownloadResult', [t.gid]).catch(() => {});
-        }
+        if (name === 'cancel' && t.status === 'complete') throw new AppError('This transfer is already complete.');
+        if (torrent && t.gid && !['complete', 'cancelled'].includes(t.status)) await removeTask(t.gid);
         update(id, { status: 'cancelled', speed: 0, upload_speed: 0 });
         if (name === 'delete') {
+          deleted.add(id);
           await rm(jobDir(id), { recursive: true, force: true });
           db.prepare('DELETE FROM transfers WHERE id=? AND owner_id=?').run(id, ownerId);
         }
@@ -334,6 +390,7 @@ export async function action(id: string, name: string, payload: any = {}) {
         const list = await rpc('aria2.getFiles', [t.gid]);
         if (indices.some((i: number) => !list.some((f: any) => Number(f.index) === i))) throw new AppError('Unknown torrent file.');
         await rpc('aria2.changeOption', [t.gid, { 'select-file': indices.join(',') }]);
+        update(id, { selection: indices.join(',') });
         if (payload.start) {
           await rpc('aria2.unpause', [t.gid]).catch(() => {});
           update(id, { awaiting_selection: 0, status: 'queued', error: null });
@@ -349,7 +406,7 @@ export async function action(id: string, name: string, payload: any = {}) {
 
 export async function bulk(name: 'pause' | 'resume' | 'delete', ids?: string[]) {
   const eligible: Record<string, string[]> = { pause: ['active', 'queued'], resume: ['paused', 'error'], delete: ['queued', 'active', 'paused', 'complete', 'error', 'cancelled'] };
-  const targets = rows().filter(t => (ids ? ids.includes(t.id) : true) && eligible[name].includes(t.status) && !(name === 'resume' && t.awaiting_selection));
+  const targets = rows().filter(t => (ids ? ids.includes(t.id) : true) && eligible[name].includes(t.status) && !(name === 'resume' && t.awaiting_selection === 1));
   let done = 0;
   for (const t of targets) { try { await action(t.id, name); done++; } catch { /* report count; individual errors show on rows */ } }
   return { ok: true, count: done };
@@ -362,7 +419,8 @@ export async function updateSettings(next: Settings) {
 
 // ─── Files ───────────────────────────────────────────────────────────────────
 
-const hidden = (name: string) => name.endsWith('.aria2') || name.endsWith('.torrent') || name.startsWith('.harbor-') || name === stateFileName;
+// The engine keeps a magnet's metadata as <info hash>.torrent; any other .torrent is a file the owner downloaded.
+const hidden = (name: string) => name.endsWith('.aria2') || /^[a-f0-9]{40}\.torrent$/.test(name) || name.startsWith('.harbor-') || name === stateFileName;
 
 export async function files(id: string) {
   const t = transfer(id);
@@ -447,7 +505,9 @@ export async function fileAction(id: string, payload: any) {
     if (payload.action === 'delete') await unlink(p);
     else if (payload.action === 'rename') {
       const dest = path.join(path.dirname(p), filename(String(payload.name || '').trim()));
-      if (await stat(dest).then(() => true).catch(() => false)) throw new AppError('A file with that name already exists.', 409);
+      // On a case-insensitive disk "a.txt" and "A.txt" are the same file, which is a valid rename.
+      const [from, to] = [await stat(p), await stat(dest).catch(() => null)];
+      if (to && !(to.ino === from.ino && dest.toLowerCase() === p.toLowerCase())) throw new AppError('A file with that name already exists.', 409);
       await rename(p, dest);
     } else throw new AppError('Unknown file action.');
     return { ok: true };

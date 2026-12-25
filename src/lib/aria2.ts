@@ -26,12 +26,16 @@ function freePort(): Promise<number> {
 }
 
 /** A previous Harbor that was force-killed can leave aria2 running on the same session and files. */
-function killOrphan() {
+async function killOrphan() {
   try {
     const pid = Number(readFileSync(pidFile, 'utf8'));
     if (!Number.isInteger(pid) || pid <= 1) return;
     const command = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' }).trim();
-    if (/aria2c$/.test(command)) process.kill(pid, 'SIGTERM');
+    if (!/aria2c$/.test(command)) return;
+    process.kill(pid, 'SIGTERM');
+    // Wait for it to let go of the session and files; kill(pid, 0) throws once it is gone.
+    for (let n = 0; n < 50; n++) { await new Promise(r => setTimeout(r, 100)); process.kill(pid, 0); }
+    process.kill(pid, 'SIGKILL');
   } catch { /* not running */ }
 }
 
@@ -42,14 +46,14 @@ export function binary() {
 export async function start(dataDir: string, args: () => string[]) {
   argsFactory = args;
   pidFile = path.join(dataDir, 'aria2.pid');
-  stopping = false;
-  killOrphan();
+  await killOrphan();
   await launch();
 }
 
 async function launch() {
   if (stopping) return;
   if (!process.env.HARBOR_RPC_PORT) port = await freePort();
+  if (stopping) return;
   const startedAt = Date.now();
   const proc = spawn(binary(), [
     '--enable-rpc=true', '--rpc-listen-all=false', `--rpc-listen-port=${port}`, `--rpc-secret=${secret}`,
