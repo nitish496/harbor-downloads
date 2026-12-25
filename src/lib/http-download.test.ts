@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile, open, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile, open, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { download, plan, steal, dispositionName, stateFileName } from './http-download';
+import { download, plan, steal, dispositionName, stateFileName, writeError } from './http-download';
 import { Bucket } from './throttle';
 
 // Deterministic virtual content so multi-GB files never need real disk on the server side.
@@ -164,4 +164,57 @@ test('5 GB file: resume writes correctly past the 4 GB boundary (sparse)', async
     for (let i = 0; i < tail; i += 997) assert.equal(b[i], byteAt(start + i));
     assert.equal(b[tail - 1], byteAt(size - 1));
   } finally { s.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+// A half-finished download: the first `pos` bytes are done, the rest is still pending.
+async function partial(total: number, pos: number, validator = '"v1"') {
+  const dir = await mkdtemp(path.join(tmpdir(), 'harbor-http-'));
+  await writeFile(path.join(dir, 'sample.bin'), Buffer.concat([chunk(0, pos - 1), Buffer.alloc(total - pos)]));
+  await writeFile(path.join(dir, stateFileName), JSON.stringify({ name: 'sample.bin', validator, total, segments: [{ start: 0, end: total - 1, pos }] }));
+  return dir;
+}
+
+test('a download cancelled before it starts stops at once', async () => {
+  const { s, url, stats } = await server({ size: 1000, stallAfter: 0 });
+  const dir = await mkdtemp(path.join(tmpdir(), 'harbor-http-'));
+  const abort = new AbortController(); abort.abort();
+  try {
+    await assert.rejects(download({ source: url, name: 'sample.bin', validator: null }, dir, base(abort.signal)));
+    assert.equal(stats.bytes, 0);
+  } finally { s.closeAllConnections(); s.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a file that changed on the server is never mixed with old bytes, and a retry starts clean', async () => {
+  // Same size, larger and smaller: this server ignores If-Range and answers with the new file's bytes.
+  for (const size of [100_000, 200_000, 30_000]) {
+    const s = createServer((req, res) => {
+      const m = req.headers.range!.match(/bytes=(\d+)-(\d*)/)!, start = Number(m[1]), end = Math.min(m[2] ? Number(m[2]) : size, size - 1);
+      if (start >= size) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return; }
+      res.writeHead(206, { etag: '"v2"', 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 }); res.end(chunk(start, end));
+    });
+    await new Promise<void>(r => s.listen(0, '127.0.0.1', r));
+    const job = { source: `http://127.0.0.1:${(s.address() as any).port}/sample.bin`, name: 'sample.bin', validator: '"v1"' };
+    const dir = await partial(100_000, 60_000);
+    try {
+      await assert.rejects(download(job, dir, base(new AbortController().signal)), /changed on the server/, `size ${size}`);
+      const r = await download(job, dir, base(new AbortController().signal));
+      assert.equal(r.total, size);
+      await verify(path.join(dir, 'sample.bin'), size);
+    } finally { s.close(); await rm(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('starting over under a new file name leaves no partial file behind', async () => {
+  const { s, url } = await server({ size: 5000 });
+  const dir = await mkdtemp(path.join(tmpdir(), 'harbor-http-'));
+  try {
+    await writeFile(path.join(dir, 'old name.bin'), 'partial');
+    await download({ source: url, name: 'new name.bin', validator: null }, dir, base(new AbortController().signal));
+    assert.deepEqual(await readdir(dir), ['new name.bin']);
+  } finally { s.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a full disk pauses the download instead of blaming the source', () => {
+  assert.match(writeError({ code: 'ENOSPC' }).message, /^Paused because your disk is full/);
+  assert.match(writeError({ code: 'EIO' }).message, /could not write/);
 });
