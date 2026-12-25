@@ -3,7 +3,7 @@
 A personally signed Android 9+ torrent client for ARM64 and ARMv7 phones. It runs entirely on the phone; the optional **Mac workspace** (Settings) opens the Harbor running on your Mac.
 
 ## Install and use
-1. Download `dist/Harbor.apk`, or open `http://YOUR_MAC_IP:4310/android/Harbor.apk` on the same trusted Wi-Fi, and install it over the previous Harbor (your library is kept).
+1. Build the APK (see [Rebuild](#rebuild)), then copy `dist/Harbor.apk` to the phone or open `http://YOUR_MAC_IP:4310/android/Harbor.apk` on the same trusted Wi-Fi, and install it over the previous Harbor (your library is kept).
 2. Tap **+**. Paste a magnet link (a magnet already on the clipboard is filled in for you), or tap **Open .torrent**. Turn on **Choose files before downloading** to pick files first; otherwise the download starts as soon as the torrent’s details arrive.
 3. Each card shows live progress, speed, ETA, peers and seeds. The round button pauses, resumes, retries or opens. **⋯** on a card: Files & selection, Copy magnet link, Delete. **⋯** in the header: Pause all / Resume all.
 4. Finished downloads appear in **Library**. Tap a file to open it in another app, or **Save a copy…** to put it in Downloads or any folder.
